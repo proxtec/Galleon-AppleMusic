@@ -18,6 +18,8 @@
     <select id="rotate">
       <option value="tracks">Titel wechseln</option>
       <option value="seek">Im Titel spulen</option>
+      <option value="amvolume">Lautstärke Apple Music (auch AirPlay)</option>
+      <option value="sysvolume">Lautstärke Windows</option>
     </select>
   </div>
   <div class="row encoder-only seek-only hidden">
@@ -30,6 +32,13 @@
     </select>
   </div>
   <div class="row volume-only hidden">
+    <label for="volTarget">Regelt</label>
+    <select id="volTarget">
+      <option value="system">Windows-Lautstärke</option>
+      <option value="apple">Apple Music (auch AirPlay)</option>
+    </select>
+  </div>
+  <div class="row volume-only volstep-row hidden">
     <label for="volStep">Schrittweite</label>
     <select id="volStep">
       <option value="1">1 %</option>
@@ -44,22 +53,26 @@
       <option value="any">Apple Music, sonst jede Medien-App</option>
     </select>
   </div>
-  <p class="hint not-volume">Drücken oder Tippen aufs Display: Play/Pause.<br>Läuft Apple Music nicht, zeigt das Display „Keine Wiedergabe“.</p>
-  <p class="hint volume-only hidden">Drehen: Systemlautstärke. Drücken oder Tippen: stumm schalten.</p>
+  <p class="hint not-volume">Drücken oder Tippen aufs Display: Play/Pause.<br>Für AirPlay-Lautsprecher „Lautstärke Apple Music“ wählen – Apple Music muss dafür geöffnet sein (minimiert ist ok).<br>Läuft Apple Music nicht, zeigt das Display „Keine Wiedergabe“.</p>
+  <p class="hint volume-only hidden">Drehen: lauter/leiser. Drücken oder Tippen: stumm.<br>„Apple Music“ regelt auch AirPlay-Lautsprecher; das Apple-Music-Fenster muss dafür geöffnet sein (minimiert ist ok).</p>
 
   <script>
     let ws, uuid, settings = {};
-    const defaults = { rotate: 'tracks', source: 'apple', seekStep: '5', volStep: '2' };
+    const defaults = { rotate: 'tracks', source: 'apple', seekStep: '5', volStep: '2', volTarget: 'system' };
+    let isVolumeAction = false;
     const $ = (id) => document.getElementById(id);
 
     function apply() {
       const s = Object.assign({}, defaults, settings);
       for (const k of Object.keys(defaults)) $(k).value = String(s[k]);
       document.querySelectorAll('.seek-only').forEach((el) => el.style.display = s.rotate === 'seek' ? '' : 'none');
+      // Schrittweite auch zeigen, wenn Now Playing per Drehen die Lautstärke regelt
+      const showStep = isVolumeAction || s.rotate === 'amvolume' || s.rotate === 'sysvolume';
+      document.querySelectorAll('.volstep-row').forEach((el) => { el.classList.toggle('hidden', !showStep); });
     }
 
     function save() {
-      settings = { rotate: $('rotate').value, source: $('source').value, seekStep: Number($('seekStep').value), volStep: Number($('volStep').value) };
+      settings = { rotate: $('rotate').value, source: $('source').value, seekStep: Number($('seekStep').value), volStep: Number($('volStep').value), volTarget: $('volTarget').value };
       ws.send(JSON.stringify({ event: 'setSettings', context: uuid, payload: settings }));
       apply();
     }
@@ -73,6 +86,7 @@
         document.querySelectorAll('.encoder-only').forEach((el) => el.classList.remove('hidden'));
       }
       if (a.action === 'de.local.applemusic.volume') {
+        isVolumeAction = true;
         document.querySelectorAll('.volume-only').forEach((el) => el.classList.remove('hidden'));
         document.querySelectorAll('.not-volume').forEach((el) => el.style.display = 'none');
       }
@@ -83,7 +97,7 @@
         const m = JSON.parse(e.data);
         if (m.event === 'didReceiveSettings') { settings = m.payload.settings || {}; apply(); }
       };
-      ['rotate', 'source', 'seekStep', 'volStep'].forEach((id) => $(id).addEventListener('change', save));
+      ['rotate', 'source', 'seekStep', 'volStep', 'volTarget'].forEach((id) => $(id).addEventListener('change', save));
     };
   </script>
 </body>

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0
+- Drehregler kann die Lautstärke von Apple Music regeln, damit auch die von AirPlay-Lautsprechern (Now Playing: *Drehen → Lautstärke Apple Music*; Lautstärke-Aktion: *Regelt → Apple Music*)
+- Beim Drehen zeigt das Now-Playing-Display kurz die Lautstärke statt des Fortschritts
+- Now Playing kann per Drehen auch die Windows-Lautstärke regeln
+
 ## 1.4.0
 - Albumcover robuster: mehrere Versuche über die Windows-Mediensteuerung, Fallback über die iTunes Search API
 - Neue Aktionen: Lautstärke (Display), Zufallswiedergabe, Wiederholen, Apple Music öffnen

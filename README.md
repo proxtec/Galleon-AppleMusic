@@ -1,8 +1,5 @@
 # Apple Music Now Playing – Stream Deck Plugin für Windows
 
-> Vollständig mit KI Entwickelt - mit der hilfe von Claude
-
-
 Zeigt den aktuell laufenden Apple-Music-Titel im Stil von Apple Music auf dem Display eines Stream Decks mit Drehreglern und steuert die Wiedergabe. Entstanden für die **Corsair Galleon 100 SD** (Tastatur mit eingebautem Stream Deck), weil es dort bisher nur eine Spotify-Anzeige gab.
 
 > Inoffizielles Community-Projekt. Nicht verbunden mit Apple, Elgato oder Corsair.
@@ -15,7 +12,7 @@ Zeigt den aktuell laufenden Apple-Music-Titel im Stil von Apple Music auf dem Di
 - **Now Playing:** Albumcover mit abgerundeten Ecken, Titel, Künstler, Fortschrittsbalken, gespielte Zeit und Restzeit. Der Hintergrund ist das weichgezeichnete Cover, wie in Apple Music.
 - Lange Titel laufen als Laufschrift durch.
 - Bei Pause wird das Cover abgedunkelt und zeigt ein Play-Symbol.
-- **Lautstärke:** Systemlautstärke mit Symbol, Prozentwert und Balken.
+- **Lautstärke:** Windows- oder Apple-Music-Lautstärke mit Symbol, Prozentwert und Balken. Die Apple-Music-Lautstärke regelt auch **AirPlay-Lautsprecher**.
 
 **Tasten**
 - Play/Pause mit dem aktuellen Albumcover als Tastenbild
@@ -70,7 +67,7 @@ Die Tasten-Aktionen funktionieren auf jedem Stream Deck.
 
 | Aktion | Typ | Drehen | Drücken / Tippen |
 |---|---|---|---|
-| Now Playing (Display) | Drehregler | Titel wechseln oder im Titel spulen | Play / Pause |
+| Now Playing (Display) | Drehregler | Titel wechseln, spulen oder Lautstärke (einstellbar) | Play / Pause |
 | Lautstärke (Display) | Drehregler | Lauter / leiser | Stumm an/aus |
 | Play / Pause (mit Cover) | Taste | – | Play / Pause |
 | Nächster Titel | Taste | – | Nächster Titel |
@@ -83,7 +80,8 @@ Die Tasten-Aktionen funktionieren auf jedem Stream Deck.
 
 Wähl die Aktion aus, dann erscheinen die Einstellungen unten in der Stream-Deck-App.
 
-- **Drehen** (Now Playing): *Titel wechseln* oder *Im Titel spulen*, Spul-Schrittweite 2–15 Sekunden
+- **Drehen** (Now Playing): *Titel wechseln*, *Im Titel spulen* (2–15 Sekunden), *Lautstärke Apple Music (auch AirPlay)* oder *Lautstärke Windows*. Beim Regeln der Lautstärke zeigt das Display kurz den Pegel an.
+- **Regelt** (Lautstärke): *Windows-Lautstärke* oder *Apple Music (auch AirPlay)*
 - **Schrittweite** (Lautstärke): 1, 2 oder 5 %
 - **Quelle:** *Nur Apple Music* oder *Apple Music, sonst jede Medien-App*
 
@@ -98,6 +96,14 @@ Wähl die Aktion aus, dann erscheinen die Einstellungen unten in der Stream-Deck
 ```
 
 ---
+
+## AirPlay-Lautsprecher
+
+Spielt Apple Music über AirPlay, geht der Ton nicht über Windows. Die Windows-Lautstärke ändert am Lautsprecher daher nichts. Stell den Drehregler deshalb auf **Lautstärke Apple Music**. Das Plugin bewegt dann über die Windows-Bedienungshilfen (UI Automation) den Lautstärkeregler in Apple Music selbst, ohne das Fenster in den Vordergrund zu holen.
+
+- Das Apple-Music-**Fenster muss geöffnet sein**. Minimiert ist in Ordnung, ganz geschlossen nicht.
+- Drücken des Lautstärke-Reglers setzt die Apple-Music-Lautstärke auf 0. Erneutes Drücken stellt den vorherigen Wert wieder her.
+- Im Log steht, welchen Regler das Plugin in Apple Music gefunden hat (`Verwende Apple-Music-Lautstaerkeregler: ...`).
 
 ## Albumcover
 
@@ -119,6 +125,7 @@ Das Plugin schreibt ein Log nach:
 | Kein Albumcover | Im Log stehen `Cover aus Apple Music nicht verfügbar` und `Cover online ...` mit dem Grund. Für die Online-Suche braucht der PC Internetzugang. |
 | Feld sieht auf einer Seite anders aus | Die Aktion liegt in der nicht aktiven Ebene des Drehreglers. Die Galleon zeigt dort nur eine Vorschau. Wechsle die Ebene mit 3 Sekunden Halten oder tausch die Aktionen. |
 | Nach einem Update keine Änderung | Stream Deck komplett beenden, alten Plugin-Ordner löschen, neu installieren (siehe [Installation](#installation)). |
+| AirPlay-Lautstärke ändert sich nicht | Prüfe, ob das Apple-Music-Fenster offen ist (minimiert reicht). Im Log steht `Apple-Music-Lautstaerkeregler nicht gefunden` oder die Liste der gefundenen Regler. |
 | Shuffle / Wiederholen reagiert nicht | Im Log steht dann `Apple Music hat den Befehl abgelehnt`: Die App erlaubt das gerade nicht von außen. |
 
 **Manueller Test des Hilfsprozesses.** Fügt man das in ein PowerShell-Fenster ein, während Musik läuft, gibt der Hilfsprozess seinen Zustand aus. Beenden mit Strg+C.
@@ -138,7 +145,7 @@ Stream Deck App  ⇄  WebSocket  ⇄  bin/plugin.js (Node.js)  ⇄  stdin/stdout
 ```
 
 - **`bin/plugin.js`**: das eigentliche Plugin. Es spricht das Stream-Deck-SDK v2 mit einem eigenen, schlanken WebSocket-Client, damit keine npm-Pakete nötig sind. Es verwaltet die Aktionen, leitet Tasten und Drehregler an den Hilfsprozess weiter und schickt Bilder ans Gerät.
-- **`bin/media-helper.ps1`**: liest über `GlobalSystemMediaTransportControlsSessionManager` Titel, Künstler, Cover, Position und Status von Apple Music. Außerdem steuert er die Wiedergabe, regelt die Systemlautstärke über Core Audio und zeichnet die Display-Bilder (200 × 100 px) und Tastenbilder mit GDI+ in Segoe UI und Segoe Fluent Icons.
+- **`bin/media-helper.ps1`**: liest über `GlobalSystemMediaTransportControlsSessionManager` Titel, Künstler, Cover, Position und Status von Apple Music. Außerdem steuert er die Wiedergabe, regelt die Systemlautstärke über Core Audio und die Apple-Music-Lautstärke über UI Automation und zeichnet die Display-Bilder (200 × 100 px) und Tastenbilder mit GDI+ in Segoe UI und Segoe Fluent Icons.
 - **Display-Layout:** Das ganze Feld ist ein einziges Bild (`layouts/nowplaying.json`). Dadurch sieht die Anzeige unabhängig von den eingebauten Layout-Elementen der Stream-Deck-App aus.
 
 ### Projektstruktur
@@ -177,7 +184,7 @@ Alternativ geht es mit Elgatos offiziellem CLI (`streamdeck pack`).
 - Nur Windows. Unter macOS gibt es das offizielle Apple-Music-Plugin von Elgato.
 - Das Layout ist für das Display-Feld des Stream Deck + bzw. der Galleon 100 SD (200 × 100 px) ausgelegt.
 - Shuffle und Wiederholen hängen davon ab, ob Apple Music diese Befehle über die Windows-Mediensteuerung annimmt.
-- Die Lautstärke-Aktion regelt die **Systemlautstärke**, nicht die interne Lautstärke von Apple Music.
+- Die Apple-Music-Lautstärke (auch für AirPlay) funktioniert nur, solange das Apple-Music-Fenster geöffnet ist.
 
 ---
 

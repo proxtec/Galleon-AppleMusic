@@ -126,7 +126,7 @@ let frame = null;
 let volFrame = null;
 let keyImgs = null;
 
-const defaultSettings = { rotate: 'tracks', source: 'apple', seekStep: 5, volStep: 2 };
+const defaultSettings = { rotate: 'tracks', source: 'apple', seekStep: 5, volStep: 2, volTarget: 'system' };
 const settingsOf = (c) => Object.assign({}, defaultSettings, (c && c.settings) || {});
 
 // ---------- Hilfsprozess (PowerShell / SMTC) ----------
@@ -152,7 +152,7 @@ function startHelper() {
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  renderOn = null; volOn = null; // nach (Neu-)Start Zustand erneut senden
+  renderOn = null; volOn = null; volTarget = null; // nach (Neu-)Start Zustand erneut senden
   readline.createInterface({ input: helper.stdout }).on('line', onHelperLine);
   readline.createInterface({ input: helper.stderr }).on('line', (l) => log('helper:', l));
   helper.on('error', (e) => log('helper spawn error', e.message));
@@ -171,6 +171,7 @@ function helperCmd(cmd) {
 
 let renderOn = null;
 let volOn = null;
+let volTarget = null;
 function syncHelperMode() {
   const m = wantedMode();
   if (m !== helperMode) { helperMode = m; helperCmd('mode:' + m); }
@@ -178,6 +179,8 @@ function syncHelperMode() {
   if (r !== renderOn) { renderOn = r; helperCmd(r ? 'render:on' : 'render:off'); }
   const v = [...contexts.values()].some((c) => c.action === ACTIONS.volume);
   if (v !== volOn) { volOn = v; helperCmd(v ? 'volrender:on' : 'volrender:off'); }
+  const t = [...contexts.values()].some((c) => c.action === ACTIONS.volume && settingsOf(c).volTarget === 'apple') ? 'apple' : 'system';
+  if (t !== volTarget) { volTarget = t; helperCmd('voltarget:' + t); }
 }
 
 function onHelperLine(line) {
@@ -300,11 +303,22 @@ function renderPlayPauseKey(ctx, c) {
 }
 
 // ---------- Eingaben ----------
+function pressCmd(action, c) {
+  if (action !== ACTIONS.volume) return 'toggle';
+  return settingsOf(c).volTarget === 'apple' ? 'ammute' : 'mute';
+}
+
 let lastSkip = 0;
 function onRotate(c, ticks) {
   const s = settingsOf(c);
+  const volStep = Number(s.volStep) || 2;
   if (s.rotate === 'seek') {
     helperCmd(`seek:${ticks * (Number(s.seekStep) || 5)}`);
+  } else if (s.rotate === 'amvolume') {
+    helperCmd(`amvol:${ticks * volStep}`);
+  } else if (s.rotate === 'sysvolume') {
+    helperCmd(`vol:${ticks * volStep}`);
+    helperCmd('sysvolshow');
   } else {
     const now = Date.now();
     if (now - lastSkip < 300) return; // nicht bei jedem Rastpunkt mehrfach springen
@@ -336,16 +350,19 @@ function onStreamDeckMessage(raw) {
     case 'dialRotate': {
       const c = contexts.get(context);
       if (!c || !payload.ticks) break;
-      if (action === ACTIONS.volume) helperCmd(`vol:${payload.ticks * (Number(settingsOf(c).volStep) || 2)}`);
+      if (action === ACTIONS.volume) {
+        const vs = settingsOf(c);
+        helperCmd(`${vs.volTarget === 'apple' ? 'amvol' : 'vol'}:${payload.ticks * (Number(vs.volStep) || 2)}`);
+      }
       else onRotate(c, payload.ticks);
       break;
     }
     case 'dialDown':
     case 'touchTap':
-      helperCmd(action === ACTIONS.volume ? 'mute' : 'toggle');
+      helperCmd(pressCmd(action, contexts.get(context)));
       break;
     case 'dialPress': // ältere Stream-Deck-Versionen
-      if (payload.pressed) helperCmd(action === ACTIONS.volume ? 'mute' : 'toggle');
+      if (payload.pressed) helperCmd(pressCmd(action, contexts.get(context)));
       break;
     case 'keyDown': {
       const cmd = {

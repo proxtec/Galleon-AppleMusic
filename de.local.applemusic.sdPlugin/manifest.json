@@ -1,7 +1,7 @@
 {
   "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
   "Name": "Apple Music Now Playing",
-  "Version": "1.4.0.0",
+  "Version": "1.5.0.0",
   "Author": "Custom",
   "Description": "Zeigt den aktuellen Apple-Music-Titel (Cover, Titel, Künstler, Fortschritt) auf dem Display und steuert die Wiedergabe – Windows.",
   "UUID": "de.local.applemusic",

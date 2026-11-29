@@ -1,0 +1,11 @@
+# Laufzeit-Log des Plugins
+plugin.log
+*.log
+
+# Build-Ausgabe
+dist/
+*.streamDeckPlugin
+
+# System
+Thumbs.db
+.DS_Store

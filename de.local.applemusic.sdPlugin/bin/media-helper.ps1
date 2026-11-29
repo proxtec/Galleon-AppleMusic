@@ -2,6 +2,7 @@
 # Liest die Windows-Mediensteuerung (SMTC) aus, zeichnet die Display-Bilder und gibt alles als JSON-Zeilen aus.
 # Befehle (stdin, zeilenweise): toggle | next | prev | seek:<s> | mode:apple|any | render:on|off
 #                               volrender:on|off | vol:<+/-Prozent> | mute | shuffle | repeat | open
+#                               amvol:<+/-Prozent> | ammute | voltarget:system|apple
 param([string]$Mode = 'apple', [switch]$NoRender)
 $script:Mode = $Mode
 
@@ -74,6 +75,93 @@ public static class AmAudio {
     $script:audioOk = $true
 }
 catch { Log "Lautstaerke-Steuerung nicht verfuegbar: $_" }
+
+# ---------------- Apple-Music-Lautstaerke (steuert auch AirPlay-Lautsprecher) ----------------
+# Bewegt den Lautstaerkeregler in der Apple-Music-App ueber UI Automation, ohne das Fenster in den Vordergrund zu holen.
+$script:uiaOk = $false
+try { Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; $script:uiaOk = $true }
+catch { Log "UI Automation nicht verfuegbar: $_" }
+$script:amSlider = $null; $script:amSliderMissLog = [DateTime]::MinValue; $script:amPreMute = $null
+$script:amNextSearch = [DateTime]::MinValue; $script:amLoggedOnce = $false
+
+function Get-AmWindows {
+    $wins = @()
+    foreach ($p in @(Get-Process -Name 'AppleMusic' -ErrorAction SilentlyContinue)) {
+        if ($p.MainWindowHandle -ne [IntPtr]::Zero) {
+            try { $wins += [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle) } catch {}
+        }
+    }
+    if ($wins.Count -eq 0) {
+        $root = [System.Windows.Automation.AutomationElement]::RootElement
+        $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Apple Music')
+        $w = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $cond)
+        if ($w) { $wins += $w }
+    }
+    return $wins
+}
+
+function Get-AmSlider {
+    if ($script:amSlider) {
+        try { $null = $script:amSlider.Current.BoundingRectangle; return $script:amSlider } catch { $script:amSlider = $null }
+    }
+    if (-not $script:uiaOk) { return $null }
+    # Suche im Fenster ist aufwendig -> hoechstens alle 3 Sekunden
+    if ([DateTime]::Now -lt $script:amNextSearch) { return $null }
+    $script:amNextSearch = [DateTime]::Now.AddSeconds(3)
+    $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Slider)
+    $candidates = @()
+    foreach ($win in Get-AmWindows) {
+        foreach ($sl in $win.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) {
+            $rv = $null
+            try { $rv = $sl.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern) } catch {}
+            if (-not $rv) { continue }
+            $name = "$($sl.Current.Name)"; $aid = "$($sl.Current.AutomationId)"
+            if (-not $script:amLoggedOnce) { Log ("Apple-Music-Regler gefunden: Name='{0}' Id='{1}' Bereich={2}..{3} Wert={4}" -f $name, $aid, $rv.Current.Minimum, $rv.Current.Maximum, $rv.Current.Value) }
+            $candidates += [pscustomobject]@{ El = $sl; Text = "$name $aid" }
+        }
+    }
+    # Lautstaerkeregler am Namen erkennen, sonst den Regler nehmen, der nicht die Wiedergabeposition ist
+    $hit = $candidates | Where-Object { $_.Text -match 'volume|lautst' } | Select-Object -First 1
+    if (-not $hit) { $hit = $candidates | Where-Object { $_.Text -notmatch 'seek|position|progress|scrub|wiedergabe|zeit|time' } | Select-Object -Last 1 }
+    if ($candidates.Count -gt 0) { $script:amLoggedOnce = $true }
+    if ($hit) { $script:amSlider = $hit.El; Log "Verwende Apple-Music-Lautstaerkeregler: $($hit.Text)"; return $script:amSlider }
+    if (([DateTime]::Now - $script:amSliderMissLog).TotalSeconds -gt 30) {
+        $script:amSliderMissLog = [DateTime]::Now
+        Log 'Apple-Music-Lautstaerkeregler nicht gefunden (ist das Apple-Music-Fenster geoeffnet? Minimieren ist ok, nur nicht ganz schliessen)'
+    }
+    return $null
+}
+
+# Liefert die Apple-Music-Lautstaerke in Prozent (0..100) oder $null
+function Get-AmVolume {
+    $sl = Get-AmSlider
+    if (-not $sl) { return $null }
+    try {
+        $rv = $sl.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+        $span = $rv.Current.Maximum - $rv.Current.Minimum
+        if ($span -le 0) { return $null }
+        return [Math]::Round(($rv.Current.Value - $rv.Current.Minimum) / $span * 100)
+    } catch { $script:amSlider = $null; return $null }
+}
+
+function Set-AmVolume([double]$pct) {
+    $sl = Get-AmSlider
+    if (-not $sl) { return }
+    $rv = $sl.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern)
+    $pct = [Math]::Max(0, [Math]::Min(100, $pct))
+    $rv.SetValue($rv.Current.Minimum + ($rv.Current.Maximum - $rv.Current.Minimum) * $pct / 100)
+}
+
+# Aktuelle Lautstaerke des gewaehlten Ziels: @(Prozent, Stumm, Bezeichnung)
+function Get-TargetVolume([string]$target) {
+    if ($target -eq 'apple') {
+        $v = Get-AmVolume
+        if ($null -eq $v) { return $null }
+        return @($v, ($v -eq 0), 'Apple Music')
+    }
+    if (-not $script:audioOk) { return $null }
+    return @([int][Math]::Round([AmAudio]::GetVolume() * 100), [AmAudio]::GetMute(), ('Lautst' + [char]0xE4 + 'rke'))
+}
 
 # ---------------- SMTC ----------------
 function Get-Manager {
@@ -159,6 +247,8 @@ function To-DataUrl([byte[]]$bytes) {
 $script:W = 200; $script:H = 100
 $script:render = -not $NoRender
 $script:volRender = $false
+$script:volTarget = 'system'
+$script:volOverlayUntil = [DateTime]::MinValue; $script:volOverlayTarget = 'system'
 $script:artImg = $null; $script:artStream = $null
 $script:baseBmp = $null; $script:baseKey = $null
 $script:lastFrameKey = $null; $script:lastVolKey = $null
@@ -336,7 +426,10 @@ function Render-Frame($st) {
             if ($t -gt 2500) { $offset = [Math]::Round(($t - 2500) / 1000 * 24) }
         }
     }
-    $frameKey = "$($script:baseKey)|$($st.position)|$($st.duration)|$offset"
+    $ov = $null
+    if ([DateTime]::Now -lt $script:volOverlayUntil) { $ov = Get-TargetVolume $script:volOverlayTarget }
+    $ovKey = if ($ov) { "v$($ov[0])$($ov[1])" } else { '' }
+    $frameKey = "$($script:baseKey)|$($st.position)|$($st.duration)|$offset|$ovKey"
     if ($frameKey -eq $script:lastFrameKey) { return }
     $script:lastFrameKey = $frameKey
     $bmp = $base.Clone()
@@ -352,7 +445,23 @@ function Render-Frame($st) {
         else { $g.DrawString($title, $script:fTitle, $white, [float]$tx, [float]17, $gt) }
         $g.ResetClip(); $white.Dispose()
     }
-    if ($st.active -and $st.duration -gt 0) {
+    if ($ov) {
+        # Beim Drehen: Lautstaerke statt Fortschritt anzeigen (wie in Apple Music)
+        $v = [int]$ov[0]
+        $glyph = if ($ov[1] -or $v -eq 0) { 0xE74F } elseif ($v -lt 34) { 0xE993 } elseif ($v -lt 67) { 0xE994 } else { 0xE995 }
+        Draw-Text $g ([string][char]$glyph) $script:fTime (C 220 255 255 255) $tx 57 14 18 'Near'
+        $bx = $tx + 16; $bw = $script:W - $bx - 10; $py = 64; $ph = 4
+        $track = New-RoundRect $bx $py $bw $ph 2
+        $tb = New-Object System.Drawing.SolidBrush((C 60 255 255 255)); $g.FillPath($tb, $track); $tb.Dispose(); $track.Dispose()
+        if ($v -gt 0) {
+            $fill = New-RoundRect $bx $py ([Math]::Max($ph, $bw * $v / 100)) $ph 2
+            $fb = New-Object System.Drawing.SolidBrush((C 235 255 255 255)); $g.FillPath($fb, $fill); $fb.Dispose(); $fill.Dispose()
+        }
+        $what = if ($script:volOverlayTarget -eq 'apple') { 'Apple Music' } else { 'System' }
+        Draw-Text $g $what $script:fTime (C 150 255 255 255) $tx 71 ($script:W - $tx - 10) 14 'Near'
+        Draw-Text $g "$v %" $script:fTime (C 200 255 255 255) $tx 71 ($script:W - $tx - 10) 14 'Far'
+    }
+    elseif ($st.active -and $st.duration -gt 0) {
         $tw = $script:W - $tx - 10; $py = 64; $ph = 4
         $pct = [Math]::Min(1, [Math]::Max(0, $st.position / $st.duration))
         $track = New-RoundRect $tx $py $tw $ph 2
@@ -370,10 +479,10 @@ function Render-Frame($st) {
 
 # Lautstaerke-Feld fuers Display (Hintergrund passend zum aktuellen Cover)
 function Render-Volume() {
-    if (-not $script:audioOk) { return }
-    $v = [int][Math]::Round([AmAudio]::GetVolume() * 100)
-    $mute = [AmAudio]::GetMute()
-    $k = "$v|$mute|$([bool]$script:artImg)|$($script:baseKey)"
+    $tv = Get-TargetVolume $script:volTarget
+    if ($null -eq $tv) { return }
+    $v = [int]$tv[0]; $mute = [bool]$tv[1]; $label = $tv[2]
+    $k = "$v|$mute|$label|$([bool]$script:artImg)|$($script:baseKey)"
     if ($k -eq $script:lastVolKey) { return }
     $script:lastVolKey = $k
     $W = $script:W; $H = $script:H
@@ -382,8 +491,8 @@ function Render-Volume() {
     Draw-Backdrop $g $W $H
     $glyph = if ($mute -or $v -eq 0) { 0xE74F } elseif ($v -lt 34) { 0xE993 } elseif ($v -lt 67) { 0xE994 } else { 0xE995 }
     Draw-Text $g ([string][char]$glyph) $script:fIconSmall (C 255 255 255 255) 12 16 34 34 'Near'
-    Draw-Text $g ('Lautst' + [char]0xE4 + 'rke') $script:fLabel (C 160 255 255 255) 48 16 80 34 'Near'
-    $valText = if ($mute) { 'Stumm' } else { "$v %" }
+    Draw-Text $g $label $script:fLabel (C 160 255 255 255) 48 16 80 34 'Near'
+    $valText = if ($mute -and $script:volTarget -ne 'apple') { 'Stumm' } else { "$v %" }
     Draw-Text $g $valText $script:fBig (C 255 255 255 255) 96 13 92 38 'Far'
     $bx = 12; $bw = $W - 24; $by = 64; $bh = 6
     $track = New-RoundRect $bx $by $bw $bh 3
@@ -447,6 +556,23 @@ function Invoke-Cmd([string]$line) {
             return
         }
         'mute' { if ($script:audioOk) { [AmAudio]::SetMute(-not [AmAudio]::GetMute()) }; return }
+        'voltarget:*' { $script:volTarget = $line.Substring(10); $script:lastVolKey = $null; return }
+        'amvol:*' {
+            $d = [double]::Parse($line.Substring(6), [Globalization.CultureInfo]::InvariantCulture)
+            $cur = Get-AmVolume
+            if ($null -ne $cur) { Set-AmVolume ($cur + $d); $script:amPreMute = $null }
+            $script:volOverlayUntil = [DateTime]::Now.AddMilliseconds(1800); $script:volOverlayTarget = 'apple'
+            return
+        }
+        'sysvolshow' { $script:volOverlayUntil = [DateTime]::Now.AddMilliseconds(1800); $script:volOverlayTarget = 'system'; return }
+        'ammute' {
+            $cur = Get-AmVolume
+            if ($null -eq $cur) { return }
+            if ($cur -gt 0) { $script:amPreMute = $cur; Set-AmVolume 0 }
+            else { Set-AmVolume $(if ($script:amPreMute) { $script:amPreMute } else { 30 }); $script:amPreMute = $null }
+            $script:volOverlayUntil = [DateTime]::Now.AddMilliseconds(1800); $script:volOverlayTarget = 'apple'
+            return
+        }
         'open' {
             $aumid = if ($script:lastAumid) { $script:lastAumid } else { 'AppleInc.AppleMusicWin_nzyj5cx40ttqa!App' }
             Start-Process explorer.exe "shell:AppsFolder\$aumid"
@@ -498,7 +624,7 @@ $null = $readerPs.AddScript({
 $null = $readerPs.BeginInvoke()
 
 # ---------------- Hauptschleife ----------------
-Log "start: PS $($PSVersionTable.PSVersion) | Sprachmodus: $($ExecutionContext.SessionState.LanguageMode) | Mode: $($script:Mode) | Lautstaerke: $($script:audioOk)"
+Log "start: PS $($PSVersionTable.PSVersion) | Sprachmodus: $($ExecutionContext.SessionState.LanguageMode) | Mode: $($script:Mode) | Lautstaerke: $($script:audioOk) | UIA: $($script:uiaOk)"
 $script:mgr = Get-Manager
 if ($null -eq $script:mgr) { Log 'FEHLER: Windows-Mediensteuerung (SMTC) nicht erreichbar' }
 Emit ([ordered]@{ type = 'hello' })
@@ -588,5 +714,5 @@ while ($true) {
         $script:mgr = $null
         Start-Sleep -Milliseconds 1500
     }
-    if ($script:fast -and $script:render) { Start-Sleep -Milliseconds 80 } else { Start-Sleep -Milliseconds 200 }
+    if (($script:fast -or [DateTime]::Now -lt $script:volOverlayUntil.AddMilliseconds(300)) -and $script:render) { Start-Sleep -Milliseconds 80 } else { Start-Sleep -Milliseconds 200 }
 }
